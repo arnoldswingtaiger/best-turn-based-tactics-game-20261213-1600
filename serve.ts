@@ -1,63 +1,44 @@
-// Local play server for Thornwall Tactics (Node 22, standard library
-// only): `node serve.ts` serves game/ at http://localhost:8080 so the battle
-// can be play-tested in a desktop browser with no build step. It serves
-// only files inside game/, with the content types a canvas game needs,
-// and is meant for localhost, not the open internet.
+// Tiny local server for trying Thornwall Tactics in a browser.
+// Serves only the game/ folder; the game itself needs no network.
+//
+//   node serve.ts        then open http://localhost:8080
 
-import { createReadStream, statSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const flagAt = process.argv.indexOf('--port');
-const asked = flagAt === -1 ? 8080 : Number(process.argv[flagAt + 1]);
-const port = Number.isInteger(asked) && asked > 0 && asked < 65536 ? asked : 8080;
+const gameDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'game');
+const portNumber = Number(process.env.PORT ?? 8080);
 
-const TYPES: Record<string, string> = {
+const mimeByExtension: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
+  '.json': 'application/json',
   '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
-  try {
-    pathname = decodeURIComponent(url.pathname);
-  } catch {
-    response.writeHead(400).end('bad request');
+const server = http.createServer((request, response) => {
+  const asked = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
+  const relative = asked === '/' ? 'index.html' : asked.replace(/^\/+/, '');
+  const target = path.resolve(gameDir, relative);
+  if (!target.startsWith(gameDir + path.sep) && target !== gameDir) {
+    response.writeHead(403).end('outside the game folder');
     return;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
-    return;
-  }
-  let size: number;
-  try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
-  } catch {
-    response.writeHead(404).end('not found');
-    return;
-  }
-  response.writeHead(200, {
-    'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
-    'cache-control': 'no-store',
+  fs.readFile(target, (readError, bytes) => {
+    if (readError) {
+      response.writeHead(404).end('not found');
+      return;
+    }
+    const type = mimeByExtension[path.extname(target)] ?? 'application/octet-stream';
+    response.writeHead(200, { 'content-type': type }).end(bytes);
   });
-  createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`Thornwall Tactics is on http://localhost:${port}`);
+});
+
+server.listen(portNumber, () => {
+  console.log(`Thornwall Tactics at http://localhost:${portNumber}`);
 });

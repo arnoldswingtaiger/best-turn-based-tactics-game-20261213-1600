@@ -1,47 +1,50 @@
-// Thornwall Tactics — the entry program (Node 22, standard library only).
+// Thornwall Tactics — packaging step for the make.fun entry.
 //
-// The playable game is the static site in game/ (index.html plus ES modules,
-// no build step, no network), and screenshots/ holds four real renders of
-// it. Handing the entry in means copying both folders to the output
-// directory and writing dossier.json beside them with the vendored make.fun
-// library — the summary the judge reads.
+// The playable part is the static site under game/ plus the four
+// screenshots/ renders. This program stages both folders into the
+// output directory and asks the vendored dossier builder to summarise
+// them into dossier.json for the judge. It runs on Node 22 with only
+// the standard library, and its output is byte-for-byte repeatable:
+// nothing here depends on the clock, the network, or randomness.
 //
-// The grader runs this program twice and compares bytes, so it is kept
-// free of anything time- or environment-dependent.
-//
-// Locally, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Local trial run:
+//   MAKEFUN_OUTPUT_DIR=/tmp/thornwall-out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoRoot = path.dirname(fileURLToPath(import.meta.url));
+const destination = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+const foldersToStage = ['game', 'screenshots'];
+for (const folder of foldersToStage) {
+  const from = path.join(repoRoot, folder);
+  const to = path.join(destination, folder);
+  fs.mkdirSync(to, { recursive: true });
+  if (fs.existsSync(from)) {
+    fs.cpSync(from, to, { recursive: true, force: true });
+  }
 }
 
+const dossierLimits = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+};
+
 try {
-  const dossier = buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  });
-  writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log('dossier.json written to', out);
-} catch (err) {
-  if (err instanceof DossierError) {
-    console.error(`main.ts: no dossier.json written: ${err.message}`);
+  const dossierText = buildDossier(destination, dossierLimits);
+  fs.writeFileSync(path.join(destination, 'dossier.json'), dossierText);
+  console.log(`Thornwall Tactics dossier staged in ${destination}`);
+} catch (problem) {
+  if (problem instanceof DossierError) {
+    console.error(`dossier build refused: ${problem.message}`);
     process.exitCode = 1;
   } else {
-    throw err;
+    throw problem;
   }
 }
